@@ -24,10 +24,10 @@ POLL = 1.5          # 작업 상태를 DB 에서 다시 읽는 간격(초). 시�
 LLM_POLL = 1.0
 OOM_RE = re.compile(r"out of memory|\boom\b|메모리가 부족|메모리 부족")
 WORDS_ONLY_RE = re.compile(r"^The prompt has \d+ words")
-CRITICAL_ALWAYS = {"extra_head", "detached_head", "merged_bodies", "face", "text_artifact"}
+CRITICAL_ALWAYS = {"extra_head", "detached_head", "merged_bodies", "face", "ghost_figure", "text_artifact"}
 CRITICAL_NOT_FIRST_PERSON = {"missing_head", "extra_limb", "floating_limb"}
 ISSUE_KO = {"extra_head": "머리가 하나 더 있는 것처럼", "detached_head": "목이 끊긴 것처럼",
-            "merged_bodies": "두 사람이 붙은 것처럼", "face": "얼굴이 뭉개져",
+            "merged_bodies": "두 사람이 붙은 것처럼", "face": "얼굴이 뭉개져", "ghost_figure": "사람이 반투명하게 겹친 것처럼",
             "text_artifact": "알아볼 수 없는 글자가 생긴 것처럼", "missing_head": "머리가 없는 것처럼",
             "extra_limb": "팔다리가 하나 더 있는 것처럼", "floating_limb": "팔다리가 몸에서 떨어져 떠 있는 것처럼"}
 FIRST_PERSON_TRAIT = "The view is first-person: no head, back or shoulders of the viewer are visible"
@@ -1674,11 +1674,29 @@ class Director:
                 break
             if check < CLIP_TRIES:
                 await store.event(ctx.turn["id"], "picture_retry", {"what": "clip", "index": i, "attempt": check, "why": why})
+                if xrec is not None and self._clip_grew(why):
+                    # 사람이 늘거나 반투명하게 겹친 클립은 끝 키프레임 쪽으로 끌려간 탓일 수 있다: 같은 끝 그림을 다시 주면 같은 결과가
+                    # 나온다 (11-30 메인: 다시 만든 두 번 모두 5명). 다음 시도는 끝 그림 없이 만들고, 다음 장면도 그 그림을 잇지 않는다
+                    recipe, xrec = ctx.recipe, None
+                    swork.pop("end_att", None)
+                    st.update(end_att=None, end_rel=None)        # 호출한 _long_scene 이 클립 뒤에 st 를 저장한다
+                    await store.event(ctx.turn["id"], "end_keyframe_dropped", {"index": i, "why": why, "after": "clip"})
         await self._check_left(ctx, work, f"{i}:clip", best_why)
         out = {**best, "seconds": sc["seconds"]}
         if chain:
             out.update(self._chain_source(st, out, best_why))
         return out
+
+    @staticmethod
+    def _clip_grew(why: list[str]) -> bool:
+        """클립 검사 결과가 '사람이 늘었음'(people:센 수/기준, 센 수가 더 큼)이나 '반투명하게 겹친 사람'(ghost_figure)인가"""
+        for w in why or []:
+            m = re.search(r"(?:^|:)people:(\d+)/(\d+)$", str(w))      # 클립 검사 people:… 와 끝 프레임 검사 end:people:… 둘 다
+            if m and int(m.group(1)) > int(m.group(2)):
+                return True
+            if "ghost_figure" in str(w):
+                return True
+        return False
 
     @staticmethod
     def _chain_source(st: dict, out: dict, why: list[str]) -> dict:

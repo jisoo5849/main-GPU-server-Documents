@@ -38,8 +38,9 @@ def t_style_negative_names_what_the_picture_is_not():
 
 def t_end_rule_is_a_lower_bound_and_exact_zero_only_without_people():
     r = checks.end_rule(2, 0, False)
-    assert r["end"] and r["want"] == 2 and r["more_ok"] and not r["zero"] and not r["fewer_ok"]
+    assert r["end"] and r["want"] == 2 and not r["more_ok"] and not r["zero"] and not r["fewer_ok"]   # 행인·동물 없으면 더 많아도 안 됨
     assert checks.end_rule(2, 1, True)["want"] == 2 and checks.end_rule(2, 1, True)["more_ok"]      # 동물·행인이 있어도 아래쪽은 본다
+    assert checks.end_rule(2, 0, True)["more_ok"] and checks.end_rule(2, 1, False)["more_ok"]
     assert "extra_limb" in checks.end_rule(1, 1, False)["skip"] and "face" not in checks.end_rule(1, 0, False)["skip"]
     z = checks.end_rule(0, 0, False)
     assert z["want"] is None and z["zero"] and z["end"]
@@ -50,7 +51,12 @@ def t_end_problems_codes():
     r = checks.end_rule(2, 0, False)
     ok = {"people": 2, "issues": [], "traits": [{"present": True}, {"present": True}]}
     assert checks.end_problems(ok, r, ["niki", "putor"]) == []
-    assert checks.end_problems({"people": 4, "issues": [], "traits": [{"present": True}, {"present": True}]}, r, ["niki", "putor"]) == []
+    four = {"people": 4, "issues": [], "traits": [{"present": True}, {"present": True}]}
+    assert checks.end_problems(four, r, ["niki", "putor"]) == ["end:people:4/2"]          # 같은 사람이 둘로 (11-30)
+    assert checks.end_problems(four, checks.end_rule(2, 0, True), ["niki", "putor"]) == []   # 행인이 있으면 괜찮다
+    assert checks.end_problems(four, checks.end_rule(2, 1, False), ["niki", "putor"]) == []  # 동물도
+    ghost = {"people": 2, "issues": [{"type": "ghost_figure"}], "traits": [{"present": True}, {"present": True}]}
+    assert checks.end_problems(ghost, r, ["niki", "putor"]) == ["body:ghost_figure"]
     assert checks.end_problems(None, r, ["niki"]) == ["end:unchecked"] and checks.end_problems("x", r, []) == ["end:unchecked"]
     few = {"people": 1, "traits": [{"present": True}, {"present": False, "note": "face turned away"}]}
     assert checks.end_problems(few, r, ["niki", "putor"]) == ["end:people:1/2", "end:missing:putor"]
