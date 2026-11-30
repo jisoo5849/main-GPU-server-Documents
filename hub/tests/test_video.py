@@ -2237,9 +2237,12 @@ def test_dialogue_stretch_fills_the_requested_length_with_silent_scenes():
     assert video.stretch_scenes(story, 60.0) is True
     after = [s["seconds"] for s in story["scenes"]]
     assert after[2:4] == [5, 5]                                              # 말하는 장면은 늘리지 않는다 (끝이 어두워져 잘라 쓴다)
-    # 필요한 길이 = 60 + 디졸브 0.5 × 5 + 자르기 손실 0.5 × 2 - 43 = 20.5초 → 20초를 늘린다
-    assert sum(after) == 63 and story["seconds"] == 63
-    assert all(after[i] <= video.STRETCH_WIDE_MAX for i in (0, 1, 5)) and after[4] == video.STRETCH_CLOSE_MAX    # 듣는 얼굴은 상한 10초까지만
+    # 필요한 길이 = 60 + 디졸브 0.5 × 5 + 자르기 손실 0.5 × 2 - 43 = 20.5초. 하지만 한 장면은 구성안 길이의 1.5배까지만 늘린다
+    # (11-30 메인: 8초 '천천히 다가가기'가 16초로 늘어 카메라가 빈 식탁까지 파고들었다) → 16초만 늘리고 요청보다 조금 짧게 둔다
+    assert after == [12, 15, 5, 5, 9, 13] and story["seconds"] == 59
+    assert all(after[i] <= video.STRETCH_WIDE_MAX for i in (0, 1, 5)) and after[4] <= video.STRETCH_CLOSE_MAX    # 듣는 얼굴은 상한 10초까지만
+    short = {"scenes": [{"seconds": 9, "kind": "talk"}, {"seconds": 4}]}                    # 짧은 장면도 1.5배(6초)까지만
+    assert video.stretch_scenes(short, 30.0) and short["scenes"][1]["seconds"] == 6
     assert after[0] > before[0] and after[1] > before[1] and after[5] > before[5]    # 넓은 장면이 먼저, 고르게 늘어난다
     # 이미 충분히 길면 그대로, 말 없는 장면이 없으면 그대로
     long_enough = video.clean_dialogue_story(DLG_OK, 48)

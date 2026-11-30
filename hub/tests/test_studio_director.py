@@ -2602,6 +2602,10 @@ async def t_picture_check_rules():
     # 클립: 첫 화면에서 센 사람보다 많아졌을 때만 (지어낸 사람·복제). 화면 밖으로 나간 사람은 괜찮다. 군중·모르는 수는 세지 않는다
     r = checks.clip_rule(2, 0)
     assert checks.problems({"people": 3}, r) == ["people:3/2"] and checks.problems({"people": 1}, r) == [] and checks.problems({"people": 2}, r) == []
+    # 하지만 모두 사라지면 실패 (11-30 메인: 카메라가 빈 식탁까지 파고들어 가운데 프레임 0명이 통과했다)
+    assert checks.problems({"people": 0}, r) == ["people:0/2"] and checks.problems({"people": 0}, checks.clip_rule(3, 0)) == ["people:0/3"]
+    assert checks.problems({"people": 0}, checks.clip_rule(0, 0)) == []                          # 사람 없는 장면은 그대로
+    assert checks.problems({"people": 0}, checks.clip_rule(2, 0, talk=True)) == ["people:0/2"]
     assert checks.problems({"people": 9}, checks.clip_rule(checks.CROWD_COUNT + 1, 0)) == []
     assert checks.problems({"people": 9}, checks.clip_rule(None, 0)) == [] and checks.problems({"people": 9}, checks.clip_rule(True, 0)) == []
     # 입 맞춤 클립: 한 사람 그대로. 말하는 입 때문의 '뭉개진 얼굴'은 보지 않는다 (입 모양은 보지 않기로 함)
