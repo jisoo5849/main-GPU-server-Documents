@@ -241,9 +241,10 @@ def final_prompt(result: dict, style: str = "") -> str:
 INSPECT_RULES = """You are a strict quality inspector for illustrations and character art.
 Look at the image carefully and report only what you actually see.
 Check anatomy for every person or creature: extra or missing arms, legs, hands or fingers; a missing or extra head; a head that is not connected to the body (missing neck); two bodies merged into one; floating limbs; a face that is melted or duplicated.
+Also check for ghosting: a semi-transparent, see-through or faded person, face or body overlapping the scene or another person, like a double exposure (report it as ghost_figure).
 Also check each expected trait the user lists and say whether it is clearly visible.
 Return only JSON in this shape:
-{"people": 0, "anatomy_ok": true, "issues": [{"type": "extra_limb | missing_limb | extra_fingers | missing_head | extra_head | detached_head | merged_bodies | floating_limb | face | text_artifact | other", "where": "short location in the image", "detail": "short description"}], "traits": [{"trait": "...", "present": true, "note": "..."}]}
+{"people": 0, "anatomy_ok": true, "issues": [{"type": "extra_limb | missing_limb | extra_fingers | missing_head | extra_head | detached_head | merged_bodies | floating_limb | face | ghost_figure | text_artifact | other", "where": "short location in the image", "detail": "short description"}], "traits": [{"trait": "...", "present": true, "note": "..."}]}
 Use an empty issues list when everything is fine. Do not invent problems."""
 
 

@@ -2943,6 +2943,40 @@ async def t_chain_end_frame_without_people_forces_a_fix_edit_for_the_next_scene(
             settings.results_dir, settings.studio_chain = old
 
 
+async def t_chain_clip_that_grew_people_drops_the_end_keyframe_on_retry():
+    # 11-30 메인: 끝 키프레임 쪽으로 끌려 사람이 늘어난 클립(3→5, 반투명 겹침)을 같은 끝 그림으로 다시 만들어 두 번 다 같은 결과
+    old = (settings.results_dir, settings.studio_chain)
+    with tempfile.TemporaryDirectory() as root:
+        settings.results_dir, settings.studio_chain = root, True
+        try:
+            fs = FakeStore(); fs.patch()
+            deps = chain_deps(fs, root)
+            deps.inspect_seq = [dict(GOOD_END), dict(GOOD_END, people=2)]          # 끝 키프레임 통과, 클립 끝 프레임은 사람이 늘었다
+            d = D.Director(deps, dict(deps.recs))
+            t = long_turn(fs)
+            t["work"] = {"story": copy.deepcopy(LONG_STORY), "approved": True}
+            await d.pump(); await settle(d, 25)
+            assert t["state"] == "done", (t["state"], t.get("error"), fs.events[-3:])
+            tags = tags_of(deps, t)
+            subs = {tags[k]: c for k, c in enumerate(c for c in deps.calls if c[0] == "submit")}
+            assert recipe_of(subs["L0v1"]) == LTXEND["id"] and graph_loads(subs["L0v1"]) == 2
+            assert recipe_of(subs["L0v2"]) != LTXEND["id"] and graph_loads(subs["L0v2"]) == 1      # 다시 만들 때는 끝 그림 없이
+            drop = [e[1] for e in fs.events if e[0] == "end_keyframe_dropped"]
+            assert drop == [{"index": 0, "why": ["end:people:2/1"], "after": "clip"}], drop
+            s0 = t["work"]["scenes"][0]
+            assert not s0.get("end_att") and not s0.get("end_rel") and s0["chain_rel"] == s0["last_rel"]   # 다음 장면도 버린 그림을 잇지 않는다
+            assert recipe_of(subs["L1v1"]) == LTXEND["id"]                                          # 다음 장면은 제 끝 키프레임을 다시 쓴다
+        finally:
+            settings.results_dir, settings.studio_chain = old
+
+
+async def t_clip_grew_reads_more_people_and_ghosts_only():
+    g = D.Director._clip_grew
+    assert g(["people:3/2"]) and g(["end:people:5/3"]) and g(["body:ghost_figure,face"])
+    assert not g(["people:1/2"]) and not g(["end:people:0/1"]) and not g(["end:missing:A", "body:face", "style"]) and not g([])
+    assert not g(None)
+
+
 async def t_chain_off_or_edit_recipe_missing_keeps_the_old_way():
     old = (settings.results_dir, settings.studio_chain)
     with tempfile.TemporaryDirectory() as root:

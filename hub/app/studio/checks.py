@@ -17,7 +17,8 @@ import re
 
 # 다시 만들 몸의 이상. 손가락·안 보이는 팔다리(missing_limb·extra_fingers)는 소매에 숨긴 손이나 화면 밖으로 잘린 몸 때문에
 # 잘못 잡히기 쉬워 뺀다. 글자(text_artifact)는 몸의 오류가 아니다
-BODY_ISSUES = frozenset({"extra_head", "missing_head", "detached_head", "merged_bodies", "extra_limb", "floating_limb", "face"})
+BODY_ISSUES = frozenset({"extra_head", "missing_head", "detached_head", "merged_bodies", "extra_limb", "floating_limb", "face",
+                         "ghost_figure"})   # 반투명하게 겹친 사람 (11-30 메인: 첫 화면 3명 → 끝 그림 5명 사이에서 이중 노출)
 # 동물이 있는 장면에서는 빼는 몸의 이상 (부위 나열이 동물 다리 넷을 팔다리 더함으로, 동물 머리를 머리 없음으로 잡는다)
 ANIMAL_SKIP = frozenset({"extra_limb", "floating_limb", "missing_head"})
 # 입 맞춤 클립에서는 빼는 몸의 이상: 말하는 입이 흔들린 얼굴을 '뭉개진 얼굴'로 잡을 수 있고, 입 모양은 보지 않기로 했다 (11-20 사용자)
@@ -187,7 +188,9 @@ def end_rule(humans: int, animals: int, extras: bool) -> dict:
     (다음 장면이 지어낸 사람을 이어받지 않게). 동물이 있으면 동물이 사람으로 세어질 수 있어 0명을 요구하지 않는다.
     몸의 이상은 클립 기준과 같고(동물이면 팔다리 검사 뺌) 입 맞춤 예외(TALK_SKIP)는 없다"""
     humans = max(int(humans or 0), 0)
-    r = rule(humans or None, more_ok=True, skip=ANIMAL_SKIP if animals else frozenset())
+    # 사람이 더 많은 것은 장면 글에 행인·군중이 있거나 동물이 사람으로 세어질 때만 봐준다. 늘 봐주면 같은 인물이 둘로 그려진 끝 키프레임이
+    # 통과하고, 영상이 3명 첫 화면에서 5명 끝 그림으로 넘어가며 사람이 겹쳐 생긴다 (11-30 메인, 1장 1편 장면 1)
+    r = rule(humans or None, more_ok=bool(extras) or bool(animals), skip=ANIMAL_SKIP if animals else frozenset())
     r["zero"] = humans == 0 and not extras and not animals
     r["end"] = True
     return r
@@ -211,7 +214,7 @@ def _body_reasons(insp: dict, r: dict) -> list[str]:
 def end_problems(insp, rule: dict, cast_ids: list[str], first_trait_index: int = 0, style: str = "") -> list[str]:
     """끝 프레임 검사 결과에서 다시 만들 까닭 (짧은 영어 코드). 빈 목록이면 통과.
     - end:unchecked: 검사 결과가 없다. 통과로 보지 않고 감독이 정한다 (다음 장면의 원본이 되는 프레임이라)
-    - end:people:<n>/<최소>: 사람이 모자람 / end:extra:<n>: 사람 없는 장면인데 사람이 보임
+    - end:people:<n>/<기준>: 사람이 모자람, 또는 행인·동물 없이 사람이 더 많음 / end:extra:<n>: 사람 없는 장면인데 사람이 보임
     - end:missing:<id>: 그 인물의 cast_trait(traits[first_trait_index + i], cast_ids 와 같은 차례)가 '없음'. 검사 모델이 모르겠다고
       (None) 답했어도 사람이 한 명도 안 보이면 없는 것으로 본다
     - body:…: problems 와 같음
@@ -227,6 +230,8 @@ def end_problems(insp, rule: dict, cast_ids: list[str], first_trait_index: int =
     if n is not None:
         if want is not None and n < int(want):
             why.append(f"end:people:{n}/{int(want)}")
+        elif want is not None and n > int(want) and not r.get("more_ok"):
+            why.append(f"end:people:{n}/{int(want)}")      # 같은 인물이 둘로 그려졌거나 지어낸 사람 (end_rule 이 행인·동물일 때만 봐준다)
         elif r.get("zero") and n > 0:
             why.append(f"end:extra:{n}")
     traits = insp.get("traits") if isinstance(insp.get("traits"), list) else []
