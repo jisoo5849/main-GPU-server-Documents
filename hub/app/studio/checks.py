@@ -96,9 +96,10 @@ def sign_trait(look: str, signature=None) -> str:
     return out[:TRAIT_MAX]
 
 
-def rule(want: int | None = None, more_ok: bool = False, fewer_ok: bool = False, skip=frozenset()) -> dict:
-    """사람 수 기준과 보지 않을 몸의 이상. want 가 None 이면 사람 수를 세지 않는다"""
-    return {"want": want, "more_ok": bool(more_ok), "fewer_ok": bool(fewer_ok), "skip": frozenset(skip)}
+def rule(want: int | None = None, more_ok: bool = False, fewer_ok: bool = False, skip=frozenset(), empty_bad: bool = False) -> dict:
+    """사람 수 기준과 보지 않을 몸의 이상. want 가 None 이면 사람 수를 세지 않는다. empty_bad 는 fewer_ok 여도 한 사람도 없으면
+    실패로 본다 (클립에서 사람이 다 사라짐)"""
+    return {"want": want, "more_ok": bool(more_ok), "fewer_ok": bool(fewer_ok), "skip": frozenset(skip), "empty_bad": bool(empty_bad)}
 
 
 ONE = rule(1)              # 한 사람 그림 (인물 기준 그림·기준 그림을 고친 첫 화면)
@@ -128,11 +129,13 @@ def clip_rule(first_people: int | None, animals: int, talk: bool = False, duo: b
     skip = (ANIMAL_SKIP if animals else frozenset()) | (TALK_SKIP if talk else frozenset())
     if talk and not animals:
         if isinstance(first_people, int) and not isinstance(first_people, bool) and 1 < first_people <= CROWD_COUNT:
-            return rule(first_people, fewer_ok=True, skip=skip)   # 첫 화면에 둘이 남았어도 클립이 더 늘리지만 않으면 된다
+            return rule(first_people, fewer_ok=True, skip=skip, empty_bad=True)   # 첫 화면에 둘이 남았어도 클립이 더 늘리지만 않으면 된다
         return rule(1, skip=skip)
     if animals or not isinstance(first_people, int) or isinstance(first_people, bool) or first_people > CROWD_COUNT:
         return rule(None, skip=skip)
-    return rule(first_people, fewer_ok=True, skip=skip)
+    # 화면 밖으로 나간 사람은 괜찮지만 모두 사라지면 안 된다: 11-30 메인 1편 장면 1, 카메라가 빈 식탁까지 파고들어 가운데 프레임이
+    # 0명이었는데 통과했다 (끝 키프레임이 마지막에 세 사람으로 되돌려 끝 프레임 검사도 통과)
+    return rule(first_people, fewer_ok=True, skip=skip, empty_bad=bool(first_people))
 
 
 def cut_rule(humans: int, animals: int, extras: bool) -> dict:
@@ -200,7 +203,8 @@ def _people_reason(insp: dict, r: dict) -> list[str]:
     """사람 수 기준(r 의 want·more_ok·fewer_ok)에 어긋나면 ['people:<센 수>/<기준>']"""
     n, want = insp.get("people"), r.get("want")
     if want is not None and isinstance(n, int) and not isinstance(n, bool):
-        if (n > int(want) and not r.get("more_ok")) or (n < int(want) and not r.get("fewer_ok")):
+        if (n > int(want) and not r.get("more_ok")) or (n < int(want) and not r.get("fewer_ok")) or (
+                n == 0 < int(want) and r.get("empty_bad")):
             return [f"people:{n}/{int(want)}"]
     return []
 

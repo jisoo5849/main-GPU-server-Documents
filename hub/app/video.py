@@ -3539,13 +3539,15 @@ async def write_dialogue_story(call, text: str, notes: str, seconds: float, roun
 
 STRETCH_WIDE_MAX = 16     # 말 없는 넓은 장면(풍경·함께 걷기)을 늘릴 수 있는 상한(초)
 STRETCH_CLOSE_MAX = 10    # 말 없는 가까운 장면(듣는 얼굴)의 상한(초): 얼굴만 오래 잡으면 움직임이 흐트러진다
+STRETCH_GROW_MAX = 1.5    # 한 장면을 구성안 길이의 몇 배까지 늘리나: 11-30 메인 1편에서 8초 '천천히 다가가기'가 16초로 늘어 카메라가
+                          # 빈 식탁까지 파고들었다 (약 5초 동안 사람이 없었다). 요청 길이보다 조금 짧아지는 쪽이 낫다
 
 
 def stretch_scenes(story: dict, target: float, overlap: float = 0.5, talk_loss: float = 0.5) -> bool:
     """대사 길이에 맞춰 말하는 장면이 줄어 영화가 요청 길이보다 짧아지면, 말하지 않는 장면을 1초씩 돌려 가며 늘려 요청 길이에 가깝게 맞춘다.
     11-19 메인 시험: 1분 요청이 대사 4줄 × 5초로 줄어 약 40초가 됐다. 넓은 장면부터 늘리고, 말하는 장면은 늘려도 소리가 없어 쓸모없다
     (끝이 어두워져 잘라 쓴다). 장면 사이 디졸브(overlap)로 줄어드는 만큼과, 말하는 장면을 대사 끝 + 0.9초에서 자를 때 잃는 만큼(talk_loss,
-    장면마다 평균 0.5초)도 더한다. 바뀌었으면 True"""
+    장면마다 평균 0.5초)도 더한다. 한 장면은 구성안 길이의 STRETCH_GROW_MAX 배까지만 늘려, 모자라면 요청보다 짧게 둔다. 바뀌었으면 True"""
     scenes = story.get("scenes") or []
     if not scenes or not target:
         return False
@@ -3553,11 +3555,13 @@ def stretch_scenes(story: dict, target: float, overlap: float = 0.5, talk_loss: 
     need = float(target) + overlap * max(0, len(scenes) - 1) + talk_loss * talks - sum(int(s["seconds"]) for s in scenes)
     free = [i for i, s in enumerate(scenes) if s.get("kind") != "talk"]
     free.sort(key=lambda i: (cast_scene(story, i) is not None, i))      # 넓은 장면 먼저
+    base = {i: int(scenes[i]["seconds"]) for i in free}
     changed = False
     while need >= 1 and free:
         moved = False
         for i in free:
             cap = STRETCH_CLOSE_MAX if cast_scene(story, i) is not None else STRETCH_WIDE_MAX
+            cap = min(cap, max(base[i], math.floor(base[i] * STRETCH_GROW_MAX)))    # 구성안 길이의 1.5배까지만
             if need >= 1 and int(scenes[i]["seconds"]) < cap:
                 scenes[i]["seconds"] = int(scenes[i]["seconds"]) + 1
                 need -= 1
