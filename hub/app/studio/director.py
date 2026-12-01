@@ -78,7 +78,7 @@ DISSOLVE_SECONDS = 0.6     # 이어 만든 장면 사이의 디졸브 길이(초
 LONG_SCENE_KEYS = ("plan", "scene_prompt", "image_rel", "first_from", "prompt", "ko", "profile", "settings", "frame_known",
                    "frame_people", "no_chain", "clip_rel", "clip_sha", "last_rel", "check_rel", "seed", "seconds", "violations",
                    "edit_rel", "first_people", "seam", "chain_rel", "end_rel", "end_att", "end_fail", "layout_rel",
-                   "duo", "line_delay", "first_solo", "duo_failed")
+                   "duo", "line_delay", "first_solo", "duo_failed", "place_base")
 # 장면 잇기 (11-20, docs/scene-chaining-design.md)
 CHAIN_EDIT_SECONDS = 17       # 고쳐 잇기·끝 키프레임 편집 한 장(그림 2~3장) 실행 시간(초). 11-20 메인 실측 12~17초
 # 대사 영상 (11-19, docs/short-film-dialogue-design.md 12절)
@@ -1667,16 +1667,27 @@ class Director:
             work[pend] = swork.get(pend)
             why, _seen = await self._picture_check(ctx, got.get("check_rel"), rule, style, "clip", i, check, extra=extra)
             if chain:
-                why = why + await self._end_check(ctx, got.get("last_rel"), story, i, "end_frame", check)
+                # 끝 키프레임으로 이끈 클립만 끝 화면 배경도 본다 (끝 그림이 검사를 빠져나가 빈 배경이면 클립 끝이 그리로 녹는다).
+                # 첫 화면부터 장소가 없던 장면(place_base 거짓: 민무늬 배경을 요청했거나 앞 단계에서 잃었다)은 묻지 않는다
+                place = xrec is not None and st.get("place_base") is not False
+                end_why = await self._end_check(ctx, got.get("last_rel"), story, i, "end_frame", check, place=place)
+                if "end:place" in end_why and "place_base" not in st:
+                    # 끝 그림은 통과했는데 클립 끝에 장소가 없다고 나오면, 끝 그림을 버리기 전에 첫 화면을 한 번 본다: 첫 화면부터
+                    # 장소가 없으면 끝 그림 탓이 아니다 (12-01 마지막 검토, _end_keyframe 의 기준선과 같다)
+                    st["place_base"] = await self._first_has_place(ctx, work.get("scenes") or [], i, st)
+                    if st["place_base"] is False:
+                        end_why = [w for w in end_why if w != "end:place"]
+                why = why + end_why
             if checks.better(best_why, why):
                 best, best_why = got, why
             if not why:
                 break
             if check < CLIP_TRIES:
                 await store.event(ctx.turn["id"], "picture_retry", {"what": "clip", "index": i, "attempt": check, "why": why})
-                if xrec is not None and self._clip_grew(why):
-                    # 사람이 늘거나 반투명하게 겹친 클립은 끝 키프레임 쪽으로 끌려간 탓일 수 있다: 같은 끝 그림을 다시 주면 같은 결과가
-                    # 나온다 (11-30 메인: 다시 만든 두 번 모두 5명). 다음 시도는 끝 그림 없이 만들고, 다음 장면도 그 그림을 잇지 않는다
+                if xrec is not None and self._end_key_to_blame(why):
+                    # 사람이 늘거나 반투명하게 겹치거나 배경이 사라진 클립은 끝 키프레임 쪽으로 끌려간 탓일 수 있다: 같은 끝 그림을 다시
+                    # 주면 같은 결과가 나온다 (11-30 메인: 다시 만든 두 번 모두 5명). 다음 시도는 끝 그림 없이 만들고, 다음 장면도 그
+                    # 그림을 잇지 않는다
                     recipe, xrec = ctx.recipe, None
                     swork.pop("end_att", None)
                     st.update(end_att=None, end_rel=None)        # 호출한 _long_scene 이 클립 뒤에 st 를 저장한다
@@ -1697,6 +1708,12 @@ class Director:
             if "ghost_figure" in str(w):
                 return True
         return False
+
+    @staticmethod
+    def _end_key_to_blame(why: list[str]) -> bool:
+        """끝 키프레임으로 이끈 클립의 실패가 끝 그림 탓일 수 있는가: 사람이 늘었거나 겹쳤거나(_clip_grew), 끝 화면 배경이 사라졌다
+        (end:place, 12-01). 그렇다면 다음 시도는 끝 그림 없이 만든다"""
+        return Director._clip_grew(why) or any(str(w) == "end:place" for w in why or [])
 
     @staticmethod
     def _chain_source(st: dict, out: dict, why: list[str]) -> dict:
@@ -2467,8 +2484,12 @@ class Director:
                                                          "quality": recipes.quality_of(rec) == "high"})
         return att["id"]
 
-    async def _end_check(self, ctx: Ctx, rel: str | None, story: dict, i: int, what: str, attempt: int) -> list[str]:
+    async def _end_check(self, ctx: Ctx, rel: str | None, story: dict, i: int, what: str, attempt: int,
+                         place: bool = False) -> list[str]:
         """끝 프레임·끝 키프레임 검사: 이 장면의 인물이 모두 화면 안에 얼굴이 보이는가 (R2, 다음 장면이 이 프레임에서 시작한다).
+        place 면 배경이 장소로 남았는지도 첫 특징으로 묻는다 (checks.PLACE_TRAIT → end:place, 12-01: 끝 그림이 흰 배경·체크무늬·
+        기준 그림으로 나와도 통과했다). 끝 키프레임과 끝 키프레임으로 이끈 클립의 끝 프레임만 묻는다: 배경을 잃는 길은 지금 그것뿐이고,
+        다른 클립까지 물으면 검사 모델이 잘못 답할 때 1~4분짜리 클립을 헛되이 다시 만든다.
         사람이 나오지 않는 장면은 검사하지 않는다. STUDIO_PICTURE_CHECK 와 상관없이 늘 돈다. 검사를 못 하면 'end:unchecked'
         (통과로 보지 않는다: 감독이 결과에 알린다)"""
         v = _video()
@@ -2481,7 +2502,8 @@ class Director:
         _h, animals = self._scene_cast(story, i)
         rule = checks.end_rule(len(ids), animals, self._scene_extras(story, i))
         neg = self._style_check(story)
-        expect = [checks.cast_trait(looks[c]) for c in ids] + ([neg] if neg else [])
+        seen = ids[:6] if place else ids              # 특징은 8개까지 (장소 1 + 인물 6 + 화풍 1): 일곱째 사람은 수로만 센다
+        expect = ([checks.PLACE_TRAIT] if place else []) + [checks.cast_trait(looks[c]) for c in seen] + ([neg] if neg else [])
         owner, sub, name = files.split_rel(rel)
         ip = str(ctx.turn.get("client_ip") or "")
         ctx.text = "끝 프레임 검사 중"
@@ -2498,11 +2520,32 @@ class Director:
             except StepError as e:
                 await store.event(ctx.turn["id"], "end_check", {"what": what, "index": i, "attempt": attempt, "skipped": e.code,
                                                                 "detail": str(e.detail or "")[:200]})
-        why = checks.end_problems(insp, rule, ids, 0, style="style" if neg else "")
+        why = checks.end_problems(insp, rule, seen, 1 if place else 0, style="style" if neg else "", place=place)
         if isinstance(insp, dict):
-            await store.event(ctx.turn["id"], "end_check", {"what": what, "index": i, "attempt": attempt, "file": name,
-                                                            "people": insp.get("people"), "why": why, "cast": ids})
+            ev = {"what": what, "index": i, "attempt": attempt, "file": name, "people": insp.get("people"), "why": why, "cast": ids}
+            traits = insp.get("traits") if isinstance(insp.get("traits"), list) else []
+            if place and traits and isinstance(traits[0], dict):
+                ev["place"] = traits[0].get("present")                       # 검사 모델의 답과 이유 (문장을 고칠 때 본다)
+                ev["place_note"] = str(traits[0].get("note") or "")[:120]
+            await store.event(ctx.turn["id"], "end_check", ev)
         return why
+
+    async def _first_has_place(self, ctx: Ctx, scenes: list, i: int, st: dict) -> bool | None:
+        """장면 i 의 첫 화면에 장소가 보이는가 (checks.PLACE_TRAIT 한 줄). 보이면 True, 이유를 붙여 '아님'이면 False, 첫 화면 파일이
+        없거나 검사를 못 하면 None (모르면 끝 그림을 탓하는 지금 방식 그대로). 그대로 이은 장면의 첫 화면은 앞 장면의 마지막 프레임"""
+        if st.get("first_from") == "last":
+            rel = (scenes[i - 1] or {}).get("last_rel") if 0 < i <= len(scenes) else None
+        else:
+            rel = st.get("edit_rel") or st.get("image_rel")
+        if not rel:
+            return None
+        insp = await self._inspect_twice(ctx, rel, [checks.PLACE_TRAIT], "place_base", i, 1)
+        traits = insp.get("traits") if isinstance(insp, dict) and isinstance(insp.get("traits"), list) else []
+        t = traits[0] if traits and isinstance(traits[0], dict) else {}
+        note = str(t.get("note") or "").strip()
+        ok = True if t.get("present") is True else (False if t.get("present") is False and note else None)
+        await store.event(ctx.turn["id"], "place_base", {"index": i, "file": files.split_rel(rel)[2], "place": ok, "note": note[:120]})
+        return ok
 
     async def _end_keyframe(self, ctx: Ctx, work: dict, scenes: list, i: int, st: dict) -> bool | None:
         """사람이 나오는 장면의 끝 키프레임: 첫 화면(그림 1)과 인물 기준 그림(그림 2·3)에서 '이 샷이 끝나는 순간' 그림을 만들고 검사한다.
@@ -2518,9 +2561,10 @@ class Director:
         ref_ids = v.pick_refs(story, i, have, limit=2)
         ending = str(((st.get("plan") or {}).get("ending")) or "")
         pend = f"L{i}k_pending"
-        swork = {"prompt": v.end_keyframe_prompt(story, i, ending), "scene_att": st["first_att"],
+        swork = {"prompt": v.end_keyframe_prompt(story, i, ending, refs=len(ref_ids)), "scene_att": st["first_att"],
                  "ref_atts": [casts[c]["att"] for c in ref_ids], pend: work.get(pend)}
         best, best_why = None, None
+        place = st.get("place_base") is not False      # 첫 화면부터 장소가 없던 장면은 끝 그림에 장소를 묻지 않는다
         for check in range(1, STILL_TRIES + 1):
             ctx.text = "끝 그림 준비 중"
             try:
@@ -2533,7 +2577,15 @@ class Director:
             if main is None:
                 return None
             work[pend] = swork.get(pend)
-            why = await self._end_check(ctx, main["rel_path"], story, i, "end_key", check)
+            why = await self._end_check(ctx, main["rel_path"], story, i, "end_key", check, place=place)
+            if "end:place" in why and "place_base" not in st:
+                # 끝 그림에 장소가 없다고 나오면 첫 화면을 한 번 본다: 첫 화면부터 장소가 없으면(민무늬 배경을 요청했거나 앞 단계에서
+                # 잃었다) 끝 그림 탓이 아니다. 그 끝 그림을 쓰고 이 장면에는 장소를 더 묻지 않는다 (12-01 검토: 기준선이 없으면 맞는
+                # 끝 그림을 세 번 버리고 끝 가이드를 잃는다)
+                st["place_base"] = await self._first_has_place(ctx, scenes, i, st)
+                if st["place_base"] is False:
+                    place = False
+                    why = [w for w in why if w != "end:place"]
             if checks.better(best_why, why):
                 best, best_why = main, why
             if not why:
@@ -2541,8 +2593,10 @@ class Director:
             if check < STILL_TRIES:
                 await store.event(ctx.turn["id"], "picture_retry", {"what": "end_key", "index": i, "attempt": check, "why": why})
         if best is None or best_why:
-            # 검사를 통과한 끝 그림이 없다: 영상 모델에 틀린 끝 그림을 주지 않는다 (끝 프레임 검사가 그 장면을 따로 지킨다)
-            await self._check_left(ctx, work, f"{i}:end", best_why)
+            # 검사를 통과한 끝 그림이 없다: 영상 모델에 틀린 끝 그림을 주지 않는다 (끝 프레임 검사가 그 장면을 따로 지킨다).
+            # 버린 끝 그림은 까닭이 무엇이든 영화에 쓰이지 않으니 결과에 알리지 않는다: 실제 끝 화면의 문제는 클립 끝 프레임 검사가
+            # '{i}:clip' 에 남긴다 (_place_card 와 같은 까닭, 12-01 검토)
+            await self._check_left(ctx, work, f"{i}:end", [])
             await store.event(ctx.turn["id"], "end_keyframe_dropped", {"index": i, "why": best_why})
             return True
         att = await self.deps.stage_image(ctx.env, ctx.user, ctx.turn, best["rel_path"])

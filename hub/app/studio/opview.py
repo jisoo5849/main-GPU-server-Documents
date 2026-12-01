@@ -98,7 +98,8 @@ LONG_EVENT_KINDS = ("story", "long_inherited", "long_scene_start", "long_scene_r
                     "long_music", "long_assembled", "end_check", "end_keyframe_failed", "end_keyframe_dropped", "cast_style_convert",
                     "long_chain_empty", "long_scene_redo", "place_card", "place_card_dropped", "layout_done", "duo_fallback",
                     "quality_still_failed", "cast_style_convert_fallback",     # 정밀 판·실사 변환이 실패해 빠른 길로 내려감 (11-24 2차)
-                    "film_crew")       # 정본 인물 영화의 제작진 초안 (11-26)
+                    "film_crew",       # 정본 인물 영화의 제작진 초안 (11-26)
+                    "place_base")      # 끝 화면에 장소가 없을 때 본 첫 화면의 장소 (12-01): 끝 그림을 버리지 않은 까닭
 
 
 def long_view(work: dict, events: list[dict]) -> dict | None:

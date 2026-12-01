@@ -3894,6 +3894,10 @@ def cast_prompt(story: dict, cid: str) -> str:
 # "looking at someone off-screen" 이 그 '누군가'를 그려 넣게 했다 — 같은 씨앗으로 재현했고 이 문장으로 바꾸자 한 명이 됐다)
 ONE_PERSON = ("The picture shows exactly one person, alone, with empty background beside the person: "
               "no second person, no reflection, no copy or mirror image of the person.")
+# 장면 그림을 고치는 편집(끝 키프레임)의 한 사람 문장: ONE_PERSON 의 'with empty background beside the person' 이 배경을 비웠다.
+# 11-30 메인 예고편(혼자 나오는 장면)에서 끝 그림 5장 중 3장이 흰 배경·체크무늬·기준 그림 그대로였고, 12-01 같은 씨앗으로 재현했다.
+# 이 말만 빼자 세 장면 모두 첫 화면의 숲 배경이 남았다 (docs/scene-chaining-design.md 3.2)
+ONE_PERSON_SCENE = "The picture shows exactly one person, alone: no second person, no reflection, no copy or mirror image of the person."
 
 
 def cast_edit_prompt(story: dict, i: int) -> str:
@@ -3987,13 +3991,27 @@ def _with_style(parts: list[str], story: dict, tail: str, limit: int = STILL_PRO
     return " ".join(x for x in (head, keep, tail) if x)[:limit]
 
 
-def people_sentence(n: int) -> str:
-    """그림 속 사람 수 문장: 한 사람이면 ONE_PERSON, 여럿이면 정확한 수 (복제·지어낸 사람을 막는다)"""
+def people_sentence(n: int, scene: bool = False) -> str:
+    """그림 속 사람 수 문장: 한 사람이면 ONE_PERSON, 여럿이면 정확한 수 (복제·지어낸 사람을 막는다).
+    scene 은 배경이 있는 장면 그림을 고칠 때: 한 사람 문장에서 '빈 배경'을 뺀다 (ONE_PERSON_SCENE)"""
     if n <= 0:
         return "There is no person in the picture."
     if n == 1:
-        return ONE_PERSON
+        return ONE_PERSON_SCENE if scene else ONE_PERSON
     return f"Exactly {n} people in the picture, no other person, no reflection, no copy or mirror image of anyone."
+
+
+def ref_roles_sentence(refs: int) -> str:
+    """편집에 넣은 인물 기준 그림(그림 2·3)이 무엇을 위한 것인지 (없으면 빈 글). 기준 그림은 민무늬 배경의 전신 그림이라 그 배경·
+    자세를 그대로 가져오지 않게 한다 (12-01 메인 시험: 혼자 나오는 장면 셋, 여럿이 나오는 장면 둘 모두 배경·사람 수가 그대로 남았다)"""
+    if refs <= 0:
+        return ""
+    keep = "Image 1 is this shot: keep its place, background, light and framing exactly as they are. "
+    if refs == 1:
+        return keep + ("Image 2 only shows how the person looks (face, hair and clothes); do not copy the plain background, "
+                       "the framing or the pose of image 2.")
+    return keep + ("Images 2 and 3 only show how the people look (faces, hair and clothes); do not copy the plain background, "
+                   "the framing or the poses of images 2 and 3.")
 
 
 def anchor_ids(story: dict) -> list[str]:
@@ -4091,15 +4109,22 @@ def cut_edit_prompt(story: dict, i: int, ref_ids: list[str], seam: str | None = 
     return _with_style(parts, story, people_sentence(len(people)))
 
 
-def end_keyframe_prompt(story: dict, i: int, ending: str = "") -> str:
+def end_keyframe_prompt(story: dict, i: int, ending: str = "", refs: int = 0) -> str:
     """장면 i 의 첫 화면(그림 1)에서 '이 샷이 끝나는 순간' 그림을 만드는 편집 지시. 같은 샷·같은 장소 안에서 자세·표정·작은 카메라 움직임만 바꾼다.
-    인물은 모두 화면 안, 얼굴이 정면이나 3/4 로 보인다 (R2: 다음 장면은 이 끝에서 시작한다)"""
+    인물은 모두 화면 안, 얼굴이 정면이나 3/4 로 보인다 (R2: 다음 장면은 이 끝에서 시작한다). refs 는 함께 넣은 인물 기준 그림 수(그림 2·3):
+    그 그림의 몫(얼굴·머리·옷만)과 장소 글을 넣은 배경 문장을 적고, 한 사람 문장에서 '빈 배경'을 뺀다 (12-01, ONE_PERSON_SCENE).
+    12-01 메인 시험(혼자 나오는 장면 셋 × 새 씨앗 셋): 예전 지시문 9장 중 7장이 체크무늬·흰 바탕·기준 그림 모음, 이 지시문은 9장 모두
+    첫 화면의 장소가 남았다 (배경 문장이 없으면 클로즈업이 방 대신 숲 배경으로 바뀌기도 했다)"""
     people = scene_people(story, i)
     end = ending.strip().rstrip(".") or "everyone calm in the same frame, the camera settled"
-    return _with_style([f"The same camera shot a few seconds later, at the very end of this shot: {end}. Keep the same place, the same light "
-                        "and the same people with exactly the same faces, hair and clothes as image 1; only the pose, the expression and a small "
-                        "camera move change. All the people stay fully in frame, standing or sitting calmly, faces visible (front or "
-                        "three-quarter), none walking out of frame. The hands are relaxed."], story, people_sentence(len(people)))
+    parts = [f"The same camera shot a few seconds later, at the very end of this shot: {end}. Keep the same place, the same light "
+             "and the same people with exactly the same faces, hair and clothes as image 1; only the pose, the expression and a small "
+             "camera move change. All the people stay fully in frame, standing or sitting calmly, faces visible (front or "
+             "three-quarter), none walking out of frame. The hands are relaxed."]
+    roles = ref_roles_sentence(refs)
+    if roles:
+        parts += [roles, background_sentence(story, i, image="image 1")]
+    return _with_style(parts, story, people_sentence(len(people), scene=True))
 
 
 def signature_of(story: dict, cid: str) -> list[str]:
@@ -4414,10 +4439,11 @@ def layout_prompt(story: dict, i: int, slots: list[dict]) -> str:
     return _with_style(parts, story, f"Exactly {n} figure{'s' if n != 1 else ''}, no other figure or person.")
 
 
-def background_sentence(story: dict, i: int) -> str:
-    """② ③ 에 꼭 넣는 배경 문장. 빼면 기준 그림(단색 배경의 초상화)이 바탕 그림을 이긴다 (11-21 실험 R3: 3/3 단색 배경, 넣으면 4/4)"""
+def background_sentence(story: dict, i: int, image: str = "Picture 1") -> str:
+    """② ③ 에 꼭 넣는 배경 문장. 빼면 기준 그림(단색 배경의 초상화)이 바탕 그림을 이긴다 (11-21 실험 R3: 3/3 단색 배경, 넣으면 4/4).
+    끝 키프레임은 'image 1' 로 부른다 (그 지시문의 그림 이름, 12-01). 장소 글이 없으면 괄호를 쓰지 않는다"""
     place = " ".join(_place_of(story, i).split()[:28]).rstrip(" ,;.")
-    return f"The background stays exactly the place of Picture 1 ({place}); it is not a plain studio background."
+    return f"The background stays exactly the place of {image}" + (f" ({place})" if place else "") + "; it is not a plain studio background."
 
 
 def _put_sentence(story: dict, slot: dict, n: int) -> str:

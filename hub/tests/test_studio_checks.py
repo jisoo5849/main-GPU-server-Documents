@@ -87,6 +87,33 @@ def t_end_problems_codes():
     assert checks.end_problems({"people": 1, "traits": [{"present": False, "note": "x"}]}, checks.end_rule(1, 0, False), ["a"], 0, "x") == ["end:missing:a"]
 
 
+def t_end_problems_place_trait_first():
+    """12-01: 끝 키프레임·끝 프레임 검사의 첫 특징은 장소 줄(PLACE_TRAIT). 이유를 붙인 '아님'만 end:place (11-30 예고편 끝 그림 셋이
+    흰 배경·체크무늬·기준 그림인데 통과했다). 인물 특징은 first_trait_index=1 부터, 화풍은 그대로 마지막"""
+    assert len(checks.PLACE_TRAIT) <= checks.TRAIT_MAX and "checkerboard" in checks.PLACE_TRAIT and "misty" in checks.PLACE_TRAIT
+    r = checks.end_rule(1, 0, False)
+    place = lambda present, note="": {"present": present, "note": note}
+    ok = {"people": 1, "issues": [], "traits": [place(True, "a forest"), place(True), place(True)]}
+    assert checks.end_problems(ok, r, ["niki"], 1, style="style", place=True) == []
+    bare = {"people": 1, "issues": [], "traits": [place(False, "The background is a checkerboard pattern"), place(True), place(True)]}
+    assert checks.end_problems(bare, r, ["niki"], 1, style="style", place=True) == ["end:place"]
+    assert checks.end_problems(bare, r, ["niki"], 1, style="style") == []                      # place 를 안 켜면 첫 특징을 장소로 읽지 않는다
+    # 이유 없는 '아님'(특징을 못 맞춤)·모르겠음은 실패로 보지 않는다
+    assert checks.end_problems({"people": 1, "traits": [place(False), place(True)]}, r, ["niki"], 1, place=True) == []
+    assert checks.end_problems({"people": 1, "traits": [place(None, "x"), place(True)]}, r, ["niki"], 1, place=True) == []
+    assert checks.end_problems({"people": 1, "traits": []}, r, ["niki"], 1, place=True) == []
+    # 인물·화풍 줄은 한 칸씩 밀린다: 화풍은 마지막, 인물이 없으면 end:missing
+    both = {"people": 1, "traits": [place(False, "plain white"), place(False, "no hat"), place(False, "looks like a 3D render")]}
+    assert checks.end_problems(both, r, ["niki"], 1, style="style", place=True) == ["end:place", "end:missing:niki", "style"]
+    assert checks.end_problems(None, r, ["niki"], 1, place=True) == ["end:unchecked"]
+    assert checks.describe(["end:place"]) == "끝 화면 배경 사라짐"
+    assert checks.better(["end:place"], ["body:face"]) and not checks.better(["body:face"], ["end:place"])   # 끝 화면 실패가 더 나쁘다
+    # 빈 배경으로 녹은 끝은 끝에 인물을 놓친 것보다도 나쁘다 (끝 그림 없이 다시 만든 클립을 고른다, 12-01 검토)
+    assert checks.better(["end:place"], ["end:people:0/1", "end:missing:a"])
+    assert not checks.better(["end:people:0/1", "end:missing:a"], ["end:place"])
+    assert not checks.PLACE_TRAIT.endswith(".")                                              # 다른 특징 줄처럼 끝 문장부호 없음
+
+
 def t_better_ranks_end_failures_worst():
     assert checks.better(None, ["a"]) and checks.better(["a", "b"], ["a"]) and not checks.better(["a"], ["b"])
     assert not checks.better(["body:face", "style"], ["end:missing:niki"])          # 끝 프레임 실패는 몸 문제 둘보다 나쁘다
