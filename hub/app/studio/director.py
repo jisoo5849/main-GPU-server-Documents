@@ -1670,7 +1670,14 @@ class Director:
                 # 끝 키프레임으로 이끈 클립만 끝 화면 배경도 본다 (끝 그림이 검사를 빠져나가 빈 배경이면 클립 끝이 그리로 녹는다).
                 # 첫 화면부터 장소가 없던 장면(place_base 거짓: 민무늬 배경을 요청했거나 앞 단계에서 잃었다)은 묻지 않는다
                 place = xrec is not None and st.get("place_base") is not False
-                why = why + await self._end_check(ctx, got.get("last_rel"), story, i, "end_frame", check, place=place)
+                end_why = await self._end_check(ctx, got.get("last_rel"), story, i, "end_frame", check, place=place)
+                if "end:place" in end_why and "place_base" not in st:
+                    # 끝 그림은 통과했는데 클립 끝에 장소가 없다고 나오면, 끝 그림을 버리기 전에 첫 화면을 한 번 본다: 첫 화면부터
+                    # 장소가 없으면 끝 그림 탓이 아니다 (12-01 마지막 검토, _end_keyframe 의 기준선과 같다)
+                    st["place_base"] = await self._first_has_place(ctx, work.get("scenes") or [], i, st)
+                    if st["place_base"] is False:
+                        end_why = [w for w in end_why if w != "end:place"]
+                why = why + end_why
             if checks.better(best_why, why):
                 best, best_why = got, why
             if not why:

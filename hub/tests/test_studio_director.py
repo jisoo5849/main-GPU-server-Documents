@@ -3082,6 +3082,36 @@ async def t_chain_end_keyframe_keeps_a_plain_place_when_the_first_frame_is_plain
             settings.results_dir, settings.studio_chain = old
 
 
+async def t_chain_clip_end_without_place_checks_the_first_frame_before_dropping():
+    # 12-01 마지막 검토: 끝 그림은 통과했는데 클립 끝에 장소가 없다고 나와도, 첫 화면부터 장소가 없으면 끝 그림 탓이 아니다.
+    # 첫 화면을 한 번 보고 클립을 그대로 쓴다 (끝 그림을 버리고 1~4분짜리 클립을 다시 만들지 않는다)
+    from app.studio import checks
+    old = (settings.results_dir, settings.studio_chain)
+    plain = dict(GOOD_END, traits=[{"present": False, "note": "a plain white studio backdrop"}])
+    with tempfile.TemporaryDirectory() as root:
+        settings.results_dir, settings.studio_chain = root, True
+        try:
+            fs = FakeStore(); fs.patch()
+            deps = chain_deps(fs, root)
+            deps.inspect_seq = [dict(GOOD_END), dict(plain), dict(plain)]          # 끝 그림 통과 → 클립 끝 민무늬 → 첫 화면도 민무늬
+            d = D.Director(deps, dict(deps.recs))
+            t = long_turn(fs)
+            t["work"] = {"story": copy.deepcopy(LONG_STORY), "approved": True}
+            await d.pump(); await settle(d, 25)
+            assert t["state"] == "done", (t["state"], t.get("error"), fs.events[-3:])
+            tags = tags_of(deps, t)
+            assert "L0v1" in tags and "L0v2" not in tags, tags                                    # 클립을 다시 만들지 않았다
+            assert not [e for e in fs.events if e[0] == "end_keyframe_dropped"]
+            asks = [c[1][3] for c in deps.calls if c[0] == "inspect"]
+            assert asks[2] == [checks.PLACE_TRAIT], asks[:3]                                       # 셋째 검사가 첫 화면 (장소 줄 하나)
+            base = [e[1] for e in fs.events if e[0] == "place_base"]
+            assert len(base) == 1 and base[0]["place"] is False, base
+            s0 = t["work"]["scenes"][0]
+            assert s0["place_base"] is False and s0.get("end_att") and "0:clip" not in (t["work"].get("check_left") or {})
+        finally:
+            settings.results_dir, settings.studio_chain = old
+
+
 async def t_chain_clip_end_without_place_drops_the_end_keyframe_and_keeps_the_retry():
     # 12-01: 끝 그림이 검사를 빠져나가 클립 끝이 빈 배경으로 녹으면, 다음 시도는 끝 그림 없이 만들고 그 시도를 쓴다.
     # 다시 만든 클립이 끝에 인물을 놓쳐도(end:people·end:missing) 빈 배경 클립보다 낫다 (checks._rank, 검토에서 찾은 버그)
@@ -3093,7 +3123,9 @@ async def t_chain_clip_end_without_place_drops_the_end_keyframe_and_keeps_the_re
             for second, left in ((None, None), (dict(NO_ONE), ["end:people:0/1", "end:missing:A"])):
                 fs = FakeStore(); fs.patch()
                 deps = chain_deps(fs, root)
-                deps.inspect_seq = [dict(GOOD_END), dict(lost)] + ([second] if second else [])   # 끝 그림 통과 → 클립 끝 배경 사라짐
+                # 끝 그림 통과 → 클립 끝 배경 사라짐 → 첫 화면에는 숲이 있다(끝 그림 탓) → 끝 그림 없이 다시 만든 클립
+                forest = dict(GOOD_END, traits=[{"present": True, "note": "a misty forest"}])
+                deps.inspect_seq = [dict(GOOD_END), dict(lost), forest] + ([second] if second else [])
                 d = D.Director(deps, dict(deps.recs))
                 t = long_turn(fs)
                 t["work"] = {"story": copy.deepcopy(LONG_STORY), "approved": True}

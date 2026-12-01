@@ -91,6 +91,7 @@ del ev_sq[0]["detail"]["negative"]
 ps_ = opview.repro_prompt(turn(action="image", request={"text": "x", "attachment_ids": []}), ev_sq, {})
 assert ps_ and ps_["238:228"]["inputs"]["text"] == recipes.default_negative(SQ)
 assert "quality_still_failed" in opview.LONG_EVENT_KINDS and "cast_style_convert_fallback" in opview.LONG_EVENT_KINDS
+assert "place_base" in opview.LONG_EVENT_KINDS and "end_keyframe_dropped" in opview.LONG_EVENT_KINDS     # 12-01 끝 그림 장소 검사
 
 ev_old = [{"kind": "comfy_submitted", "ts": NOW, "detail": {"recipe": "wan22_i2v_14b_fast", "version": 99, "seed": 1,
                                                              "size": [848, 480], "frames": 81}}]
