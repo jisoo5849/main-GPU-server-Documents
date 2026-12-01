@@ -5538,6 +5538,45 @@ def still_size_problems(prompt: str) -> list[str]:
             "\"same size\" only for sideways travel across the frame."]
 
 
+DECLARED_SHOT_RE = re.compile(r"\bThis is an? ((?:[\w-]+ ){0,4}?)shot\b", re.I)
+START_CLOSE_RE = re.compile(
+    r"\b(?:begins?|starts?|opens?|starting|beginning|opening)\b[^.]{0,80}?\b(?:close to (?:the subject|her|him|them|the (?:girl|boy|man"
+    r"|woman|child|character|figure|person))\b|close on (?:the subject|her|him|them|the (?:girl|boy|man|woman|child|character|figure|face))\b"
+    r"|tight on\b"
+    r"|near (?:the|her|his|their) face|inches from|(?:in|on|with) an? (?:extreme |medium )?close[- ]?up|(?:extreme |medium )?close[- ]?up of)",
+    re.I)
+START_WIDE_RE = re.compile(
+    r"\b(?:begins?|starts?|opens?|starting|beginning|opening)\b[^.]{0,80}?\b(?:(?:in|on|with) an? (?:extreme |very )?wide\b|far (?:away )?from"
+    r" (?:the|her|him|them)\b|from a distance\b)", re.I)
+
+
+def opening_size_problems(prompt: str, frame: dict | None) -> list[str]:
+    """클립은 첫 화면에서 시작한다: 첫 화면의 샷 크기(시각 모델이 읽은 frame['shot'])와 글의 시작 크기가 달라선 안 된다.
+    12-01 메인 예고편 장면 6: 첫 화면은 니키가 작게 선 와이드인데 글이 'medium shot … camera begins close to the subject and dollies
+    out' 이었다. 고품질 레시피는 첫 단계에서 첫 화면을 0.7 세기로만 따라 영상이 클로즈업으로 시작했고, 첫 화면에 없던 얼굴을 새로
+    지어내며 화풍이 3D 인형처럼 바뀌었다. 첫 화면이 와이드(3 이상)인데 가까이서 시작한다고 쓰거나, 클로즈업(1 이하)인데 멀리서
+    시작한다고 쓰거나, 'This is a … shot' 의 크기가 첫 화면과 두 칸 넘게 다르면 위반"""
+    if not frame_known(frame):
+        return []
+    fr = shot_rank(str(frame.get("shot") or ""))
+    if fr is None:
+        return []
+    text = re.sub(r"\s+", " ", prompt or "")
+    shot = str(frame.get("shot") or "").strip().rstrip(".")
+    fix = (f'The clip opens exactly on the first frame, which is a {shot}. Describe the camera as starting at that framing and let '
+           "the move change the size only from there (a pull back makes the subject smaller still; a push in moves closer).")
+    out = []
+    d = DECLARED_SHOT_RE.search(text)
+    if d:
+        dr = shot_rank(d.group(0))
+        if dr is not None and abs(dr - fr) >= 2:
+            out.append(f'The text calls the shot "{d.group(0)}" but the first frame is a {shot}. ' + fix)
+    m = START_CLOSE_RE.search(text) if fr >= 3 else (START_WIDE_RE.search(text) if fr <= 1 else None)
+    if m:
+        out.append(f'The camera start ("{m.group(0)}") does not match the first frame. ' + fix)
+    return out
+
+
 EMOTION_RE = re.compile(
     r"\b(?:dejected|dejection|despondent|sad(?:ness)?|sorrow\w*|melanchol\w+|lonely|loneliness|despair\w*|depress\w+|joy(?:ful|ous)?"
     r"|happ(?:y|iness)|angry|anger|anxious|anxiety|nervous\w*|excite(?:d|ment)|weary|exhausted|defeated|hopeless\w*)\b", re.I)
@@ -5784,6 +5823,7 @@ def check_video(result, profile: dict, said: str, frame: dict | None = None, sce
         problems += hand_focus_problems(result, said)
         problems += blocking_problems(prompt)
         problems += lateral_camera_problems(prompt, said)
+        problems += opening_size_problems(prompt, frame)
         problems += travel_problems(prompt, said, profile["mode"])
         if not profile.get("mid"):   # 보통 프로필은 단락이 짧아 항목표·깊이·걸음 묘사까지 요구하지 않는다
             problems += camera_sheet_problems(result)
@@ -5841,6 +5881,9 @@ _KO_RULES = [
     (re.compile(r"^Camera and subject directions disagree"),
      lambda m: "카메라와 인물의 방향이 서로 맞지 않습니다(예: 인물은 멀어지는데 카메라가 뒤로 물러나며 같은 거리를 유지). "
                "영상 모델이 어느 쪽을 따를지 몰라 뒷걸음질 같은 결과가 나올 수 있습니다."),
+    (re.compile(r"^The (?:text calls the shot|camera start)"),
+     lambda m: "글의 시작 화면 크기가 첫 화면과 다릅니다(예: 첫 화면은 와이드인데 가까이서 시작). 영상이 첫 화면에 없는 얼굴을 지어내 "
+               "화풍이 바뀔 수 있어, 첫 화면 크기에서 시작하게 써야 합니다."),
     (re.compile(r"^Travel keeps one steady pace"),
      lambda m: "걷기·주행이 클립 중간에 시작하거나 느려지다 멈춥니다. 처음부터 끝까지 같은 속도로 움직이게 써야 합니다."),
     (re.compile(r'^"camera_light" must name the camera height'),

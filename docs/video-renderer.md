@@ -219,6 +219,7 @@ T2V: 요청(도우미 칸) → [확장 모델: (도우미 결과가 없으면) �
 | 품질 유행어 | 8k, 4k, uhd, ultra hd, masterpiece, best quality, high quality, ultra·hyper·highly detailed, award-winning, trending on artstation (하이픈 표기 포함). 사용자가 직접 쓴 말은 막지 않는다 |
 | 외형 반복 금지 | 장문에서는 적용하지 않는다 |
 | 카메라·대상 방향 일치 | 대상이 멀어지는데 카메라가 뒤로 물러나며 같은 거리를 지킨다는 글(`blocking_problems`). 다가오는 대상 + 카메라 전진, 서 있거나 옆으로만 가는 카메라 + 같은 거리도 같다 |
+| 시작 크기 = 첫 화면 (장문) | 클립은 첫 화면에서 시작한다. 첫 화면 읽기의 샷 크기(`frame["shot"]`)가 와이드인데 "가까이서 시작"이라 쓰거나, 클로즈업인데 "멀리서 시작"이라 쓰거나, "This is a … shot" 의 크기가 첫 화면과 두 칸 넘게 다르면 위반 (`opening_size_problems`). 12-01 니키 예고편 장면 6: 와이드 첫 화면에 'medium shot … begins close to the subject … dolly out' 을 써서, 첫 화면을 0.7 세기로 따르는 고품질 레시피가 클로즈업으로 시작했고 첫 화면에 없던 얼굴을 지어내며 화풍이 3D 인형처럼 바뀌었다 |
 | 카메라 항목표 (장문, 보통 제외) | `camera_light` 에 카메라 높이·각도(shot 단락에 있어도 됨)가 없거나, 카메라가 무엇을 유지하는지(거리·인물 크기·수평선·구도)가 없는 글 (`camera_sheet_problems`) |
 | 깊이별 날씨 (장문, 보통 제외) | 비·눈·안개가 나오는데 한 문장도 가까이·중간·멀리(또는 'different depths')로 나눠 쓰지 않은 글 (`weather_depth_problems`) |
 | 주변 입자 연결 (장문, 보통 제외) | 김·연기·먼지·불똥·꽃잎·물보라가 나오는데 한 문장도 빛이나 표면과 이어 쓰지 않은 글 (`ambient_link_problems`) |

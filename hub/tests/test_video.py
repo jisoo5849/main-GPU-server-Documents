@@ -863,6 +863,27 @@ WALK_FIXED = ("A solitary man in a dark trench coat walks away from the camera d
               "the camera settles while he keeps walking at the same pace, the rain falling steadily.")
 
 
+def test_clip_opens_at_the_first_frame_size():
+    # 12-01 메인 예고편 장면 6: 첫 화면은 와이드인데 글이 'medium shot … begins close to the subject … dolly out' 이라 영상이
+    # 클로즈업으로 시작해 첫 화면에 없던 얼굴을 지어내며 화풍이 바뀌었다
+    wide = {"subject": "a girl", "setting": "a grassy hilltop", "shot": "wide shot, eye level"}
+    bad = ("This is a medium shot taken from a slightly low angle, presented as one continuous shot. The camera begins at a slightly "
+           "low angle, close to the subject, and executes a slow, steady dolly out.")
+    p = video.opening_size_problems(bad, wide)
+    assert len(p) == 2 and 'calls the shot "This is a medium shot"' in p[0] and "close to the subject" in p[1], p
+    assert all("opens exactly on the first frame, which is a wide shot, eye level" in x for x in p)
+    good = "This is a wide shot from eye level. The camera begins at this wide framing and slowly dollies back, the girl growing smaller."
+    assert video.opening_size_problems(good, wide) == []
+    assert video.opening_size_problems("This is a wide shot. The camera begins close to the tree line and pans right.", wide) == []
+    close = {"subject": "a girl", "setting": "a room", "shot": "close-up, eye level"}
+    assert video.opening_size_problems("This is a close-up. The camera starts in a wide view far from the girl and pushes in.", close)
+    assert video.opening_size_problems("This is a close-up. The camera starts on her face and slowly pulls back.", close) == []
+    assert video.opening_size_problems(bad, None) == [] and video.opening_size_problems(bad, {"subject": "x", "shot": "odd angle"}) == []
+    assert video.opening_size_problems("This is a medium wide shot. The camera holds.", wide) == []         # 한 칸 차이는 봐준다
+    # 검사 묶음에 들어 있고 한국어 안내가 있다
+    assert any(rx.search(p[0]) for rx, _ in video._KO_RULES) and any(rx.search(p[1]) for rx, _ in video._KO_RULES)
+
+
 def test_camera_and_subject_directions_must_agree():
     # 인물은 멀어지는데 카메라도 뒤로 물러나며 같은 거리를 지킨다는 글은 위반이다
     p = video.blocking_problems(WALK_BAD)
