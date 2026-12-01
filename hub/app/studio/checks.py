@@ -46,6 +46,11 @@ CROWD_RE = re.compile(
 LAYOUT_SKIP = frozenset({"face", "missing_head", "detached_head"})
 TRAIT_MAX = 200            # promptx.inspect 가 받는 특징 한 줄의 최대 길이
 CROWD_COUNT = 3           # 첫 화면의 사람이 이보다 많으면 클립에서 사람 수를 세지 않는다 (군중은 셀 때마다 수가 달라진다)
+# 끝 키프레임·끝 프레임의 배경이 장소로 남았는가 (12-01: 11-30 예고편의 끝 그림이 흰 배경·체크무늬·기준 그림으로 나와도 통과했다).
+# 메인 검사 모델(12-01 /mgs/api/inspect, 이 문장 그대로): 배경을 분명히 잃은 그림 10장 중 9장 '아님'(체크무늬·흰 바탕·민무늬),
+# 기준 그림 모음 1장은 무늬 벽으로 봐 '맞음'. 숲·안개 숲·방·부엌·흐린 배경 클로즈업 등 장소가 있는 30장은 모두 '맞음'
+PLACE_TRAIT = ("A real place is visible around the people (a room, a forest, a street or a landscape), even if blurred, dark or misty; "
+               "not a plain white or single-colour backdrop, not a checkerboard pattern")
 
 
 def style_trait(style: str) -> str:
@@ -215,9 +220,12 @@ def _body_reasons(insp: dict, r: dict) -> list[str]:
     return ["body:" + ",".join(bad)] if bad else []
 
 
-def end_problems(insp, rule: dict, cast_ids: list[str], first_trait_index: int = 0, style: str = "") -> list[str]:
+def end_problems(insp, rule: dict, cast_ids: list[str], first_trait_index: int = 0, style: str = "",
+                 place: bool = False) -> list[str]:
     """끝 프레임 검사 결과에서 다시 만들 까닭 (짧은 영어 코드). 빈 목록이면 통과.
     - end:unchecked: 검사 결과가 없다. 통과로 보지 않고 감독이 정한다 (다음 장면의 원본이 되는 프레임이라)
+    - end:place: place 이면 첫 특징(traits[0])이 PLACE_TRAIT 이고, 이유를 붙여 '아님'이라고 답했을 때 (배경이 흰 바탕·민무늬·체크무늬.
+      답을 빠뜨린 것은 실패로 보지 않는다: 이유 없는 '아님'은 특징을 못 맞춘 것이다)
     - end:people:<n>/<기준>: 사람이 모자람, 또는 행인·동물 없이 사람이 더 많음 / end:extra:<n>: 사람 없는 장면인데 사람이 보임
     - end:missing:<id>: 그 인물의 cast_trait(traits[first_trait_index + i], cast_ids 와 같은 차례)가 '없음'. 검사 모델이 모르겠다고
       (None) 답했어도 사람이 한 명도 안 보이면 없는 것으로 본다
@@ -228,6 +236,10 @@ def end_problems(insp, rule: dict, cast_ids: list[str], first_trait_index: int =
         return ["end:unchecked"]
     r = rule if isinstance(rule, dict) else {}
     why = []
+    traits = insp.get("traits") if isinstance(insp.get("traits"), list) else []
+    if place and traits and isinstance(traits[0], dict) and traits[0].get("present") is False \
+            and str(traits[0].get("note") or "").strip():
+        why.append("end:place")
     n = insp.get("people")
     n = n if isinstance(n, int) and not isinstance(n, bool) else None
     want = r.get("want")
@@ -238,7 +250,6 @@ def end_problems(insp, rule: dict, cast_ids: list[str], first_trait_index: int =
             why.append(f"end:people:{n}/{int(want)}")      # 같은 인물이 둘로 그려졌거나 지어낸 사람 (end_rule 이 행인·동물일 때만 봐준다)
         elif r.get("zero") and n > 0:
             why.append(f"end:extra:{n}")
-    traits = insp.get("traits") if isinstance(insp.get("traits"), list) else []
     for i, cid in enumerate(cast_ids or []):
         j = first_trait_index + i
         t = traits[j] if 0 <= j < len(traits) and isinstance(traits[j], dict) else {}
@@ -302,6 +313,8 @@ def describe(why) -> str:
         w = str(w)
         if w == "end:unchecked":
             parts.append("끝 프레임 확인 못 함")
+        elif w == "end:place":
+            parts.append("끝 화면 배경 사라짐")
         elif w.startswith(("end:missing", "end:people", "end:extra")):
             parts.append("끝 프레임에 인물 없음")
         elif w == "layout:figures":
@@ -321,13 +334,15 @@ def describe(why) -> str:
     return "·".join(dict.fromkeys(parts))
 
 
-def _rank(why) -> tuple[int, int]:
-    """(끝 프레임·인물 모습 까닭 수, 전체 까닭 수): 끝 프레임 실패(다음 장면이 그 프레임에서 시작한다)와 인물이 기준 그림과 다른 것
-    (일관성이 가장 중요하다, 11-20 사용자)은 다른 문제보다 나쁘다"""
+def _rank(why) -> tuple[int, int, int]:
+    """(배경이 사라진 끝 화면 수, 끝 프레임·인물 모습 까닭 수, 전체 까닭 수): 끝 프레임 실패(다음 장면이 그 프레임에서 시작한다)와
+    인물이 기준 그림과 다른 것(일관성이 가장 중요하다, 11-20 사용자)은 다른 문제보다 나쁘다. 배경이 빈 바탕으로 녹은 끝(end:place)은
+    그보다도 나쁘다: 끝 그림 없이 다시 만든 클립이 끝에 인물을 놓쳐도(end:people·end:missing) 빈 배경 클립을 고르지 않는다 (12-01)"""
     why = [str(w) for w in why or []]
-    return sum(w.startswith(("end:", "cast:missing", "layout:figures")) for w in why), len(why)
+    return sum(w == "end:place" for w in why), sum(w.startswith(("end:", "cast:missing", "layout:figures")) for w in why), len(why)
 
 
 def better(a: list[str] | None, b: list[str]) -> bool:
-    """b 가 a 보다 나은 결과인가. 끝 프레임 까닭(end:*)이 적을수록, 같으면 남은 까닭이 적을수록. 처음(a 가 None)이면 늘 낫다"""
+    """b 가 a 보다 나은 결과인가. 배경이 사라진 끝(end:place)이 적을수록, 같으면 끝 프레임 까닭(end:*)이 적을수록, 같으면 남은 까닭이
+    적을수록. 처음(a 가 None)이면 늘 낫다"""
     return a is None or _rank(b) < _rank(a)

@@ -2727,6 +2727,29 @@ def test_chain_cut_edit_prompt_uses_the_reference_for_faces():
     # 끝 키프레임·첫 장면 구성·화풍 변환
     ek = video.end_keyframe_prompt(st, 1, "they stop and look at each other.")
     assert "a few seconds later" in ek and "faces visible" in ek and "none walking out of frame" in ek and "Exactly 2 people" in ek
+    # 12-01: 혼자 나오는 장면의 끝 그림은 '빈 배경' 없는 한 사람 문장, 기준 그림(그림 2·3)의 몫을 적는다
+    # (11-30 예고편 끝 그림 셋이 흰 배경·체크무늬·기준 그림 그대로였다. 같은 씨앗으로 재현, 이 두 가지로 셋 모두 숲 배경이 남았다)
+    assert video.people_sentence(1) == video.ONE_PERSON and video.people_sentence(1, scene=True) == video.ONE_PERSON_SCENE
+    assert "empty background" not in video.ONE_PERSON_SCENE and "no copy or mirror image" in video.ONE_PERSON_SCENE
+    assert video.people_sentence(2, scene=True) == video.people_sentence(2) and video.people_sentence(0, scene=True) == video.people_sentence(0)
+    solo = [k for k in range(len(st["scenes"])) if len(video.scene_people(st, k)) == 1][0]
+    e1 = video.end_keyframe_prompt(st, solo, "she smiles", refs=1)
+    assert e1.endswith(video.ONE_PERSON_SCENE) and "empty background" not in e1, e1[-200:]
+    assert "Image 1 is this shot: keep its place, background, light and framing exactly as they are." in e1
+    assert "Image 2 only shows how the person looks (face, hair and clothes)" in e1 and "Images 2 and 3" not in e1
+    # 배경 문장(11-21 R3 의 장소 글 문장, 그림 이름만 image 1): 클로즈업 끝 그림이 방 대신 숲으로 바뀌지 않게 (12-01 메인 시험)
+    bg = video.background_sentence(st, solo, image="image 1")
+    assert bg.startswith("The background stays exactly the place of image 1 (") and bg in e1, bg
+    assert e1.index("Image 1 is this shot") < e1.index(bg) < e1.index("The art style of the whole film")   # 메인 시험과 같은 차례
+    e2 = video.end_keyframe_prompt(st, 1, "they smile", refs=2)
+    assert "Images 2 and 3 only show how the people look (faces, hair and clothes)" in e2 and e2.endswith(video.people_sentence(2))
+    assert video.background_sentence(st, 1, image="image 1") in e2
+    e0 = video.end_keyframe_prompt(st, solo, "she smiles")
+    assert "Image 1 is this shot" not in e0 and "The background stays" not in e0                 # 기준 그림을 안 넣으면 역할·배경 문장도 없다
+    assert video.ref_roles_sentence(0) == "" and len(e1) <= video.STILL_PROMPT_MAX and not video.HANGUL_RE.search(e1)
+    noplace = _copy.deepcopy(st)
+    noplace["scenes"][solo]["place"] = "nowhere"                                                  # 설정집에 없는 장소면 괄호 없이
+    assert video.background_sentence(noplace, solo) == "The background stays exactly the place of Picture 1; it is not a plain studio background."
     cp = video.compose_prompt(st, 1, ["A", "B"])
     assert "face, hair and clothes of image 1" in cp and "of image 2" in cp and "Exactly 2 people" in cp
     assert cp.startswith("A new picture:") and "the place shown in image" not in cp

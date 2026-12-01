@@ -2974,8 +2974,151 @@ async def t_chain_clip_that_grew_people_drops_the_end_keyframe_on_retry():
             settings.results_dir, settings.studio_chain = old
 
 
+async def t_chain_end_keyframe_without_its_place_is_dropped():
+    # 12-01: 11-30 예고편의 끝 그림 셋이 흰 배경·체크무늬·기준 그림인데 통과해 클립 끝이 빈 배경으로 녹았다. 장소 줄이 '아님'이면
+    # 다시 그리고, 끝까지 틀리면 끝 그림 없이 클립을 만든다. 끝 그림 지시문은 '빈 배경' 없이 기준 그림의 몫을 적는다
+    from app.studio import checks
+    old = (settings.results_dir, settings.studio_chain)
+    with tempfile.TemporaryDirectory() as root:
+        settings.results_dir, settings.studio_chain = root, True
+        try:
+            fs = FakeStore(); fs.patch()
+            deps = chain_deps(fs, root)
+            bare = dict(GOOD_END, traits=[{"present": False, "note": "The background is a plain, solid white"}])
+            forest = dict(GOOD_END, traits=[{"present": True, "note": "a misty forest"}])
+            # 끝 그림 세 번 모두 배경이 없다. 첫 번째 뒤에 첫 화면을 한 번 본다 (첫 화면에는 숲이 있으니 끝 그림 탓)
+            deps.inspect_seq = [dict(bare), dict(forest)] + [dict(bare) for _ in range(D.STILL_TRIES - 1)]
+            d = D.Director(deps, dict(deps.recs))
+            t = long_turn(fs)
+            t["work"] = {"story": copy.deepcopy(LONG_STORY), "approved": True}
+            await d.pump(); await settle(d, 25)
+            assert t["state"] == "done", (t["state"], t.get("error"), fs.events[-3:])
+            tags = tags_of(deps, t)
+            subs = {tags[k]: c for k, c in enumerate(c for c in deps.calls if c[0] == "submit")}
+            assert all(f"L0k{k}" in tags for k in range(1, D.STILL_TRIES + 1)), tags              # 다시 그렸다
+            ends = [e[1] for e in fs.events if e[0] == "end_check" and e[1]["index"] == 0 and e[1]["what"] == "end_key"]
+            assert [e["why"] for e in ends] == [["end:place"]] * D.STILL_TRIES, ends
+            drop = [e[1] for e in fs.events if e[0] == "end_keyframe_dropped"]
+            assert drop == [{"index": 0, "why": ["end:place"]}], drop
+            assert recipe_of(subs["L0v1"]) != LTXEND["id"] and graph_loads(subs["L0v1"]) == 1      # 끝 그림 없이 만든 클립
+            s0 = t["work"]["scenes"][0]
+            assert not s0.get("end_att") and not s0.get("end_rel")
+            # 버린 끝 그림은 영화에 쓰이지 않으니 결과에 알리지 않는다
+            assert "0:end" not in (t["work"].get("check_left") or {}), t["work"].get("check_left")
+            res = [m for m in fs.messages if m["kind"] == "result"][0]
+            assert not any("배경" in n for n in res["data"].get("notes") or []), res["data"].get("notes")
+            # 검사 질문: 끝 그림은 장소 줄이 먼저(그다음 인물 줄), 끝 그림 없이 만든 클립의 끝 프레임은 장소를 묻지 않는다
+            ends = [e[1] for e in fs.events if e[0] == "end_check" and e[1]["index"] == 0]
+            assert ends[0]["place"] is False and "plain" in ends[0]["place_note"], ends[0]
+            asks = [c[1][3] for c in deps.calls if c[0] == "inspect"]
+            keys = [asks[0]] + asks[2:D.STILL_TRIES + 1]
+            assert all(a[0] == checks.PLACE_TRAIT and a[1].startswith("A person who looks like") for a in keys), keys[:2]
+            assert asks[1] == [checks.PLACE_TRAIT], asks[1]                                     # 첫 화면은 장소 줄 하나만 한 번
+            assert asks[D.STILL_TRIES + 1][0].startswith("A person who looks like"), asks[D.STILL_TRIES + 1]
+            base = [e[1] for e in fs.events if e[0] == "place_base"]
+            assert len(base) == 1 and base[0]["index"] == 0 and base[0]["place"] is True, base
+            # 끝 그림 지시문: 혼자 나오는 장면이라 '빈 배경' 없는 한 사람 문장 + 기준 그림의 몫
+            p = " ".join(n["inputs"].get("prompt", "") for n in subs["L0k1"][1]["prompt"].values()
+                         if isinstance(n["inputs"].get("prompt"), str))
+            assert "Image 1 is this shot: keep its place, background, light and framing exactly as they are." in p, p[:300]
+            assert "empty background" not in p and "Image 2 only shows how the person looks" in p
+            assert "The background stays exactly the place of image 1 (" in p
+        finally:
+            settings.results_dir, settings.studio_chain = old
+
+
+async def t_chain_end_keyframe_keeps_a_plain_place_when_the_first_frame_is_plain_too():
+    # 12-01 검토: 첫 화면부터 장소가 없으면(민무늬 배경을 요청했거나 앞 단계에서 잃었다) 끝 그림 탓이 아니다. 첫 화면을 한 번 보고
+    # 그 끝 그림을 쓴다 (다시 그리지 않고 끝 가이드도 지킨다). 클립 끝 프레임에도 장소를 묻지 않는다. 끝 까닭 하나만 남은 끝 그림을
+    # 버릴 때는 결과에 알리지 않는다 (버린 끝 그림은 영화에 없다)
+    from app.studio import checks
+    old = (settings.results_dir, settings.studio_chain)
+    plain = dict(GOOD_END, traits=[{"present": False, "note": "a plain white studio backdrop"}])
+    with tempfile.TemporaryDirectory() as root:
+        settings.results_dir, settings.studio_chain = root, True
+        try:
+            fs = FakeStore(); fs.patch()
+            deps = chain_deps(fs, root)
+            deps.inspect_seq = [dict(plain), dict(plain)]                                        # 끝 그림 → 첫 화면, 둘 다 민무늬
+            d = D.Director(deps, dict(deps.recs))
+            t = long_turn(fs)
+            t["work"] = {"story": copy.deepcopy(LONG_STORY), "approved": True}
+            await d.pump(); await settle(d, 25)
+            assert t["state"] == "done", (t["state"], t.get("error"), fs.events[-3:])
+            tags = tags_of(deps, t)
+            subs = {tags[k]: c for k, c in enumerate(c for c in deps.calls if c[0] == "submit")}
+            assert "L0k2" not in tags and recipe_of(subs["L0v1"]) == LTXEND["id"], tags            # 다시 그리지 않고 끝 가이드를 쓴다
+            assert not [e for e in fs.events if e[0] == "end_keyframe_dropped"]
+            ends = [e[1] for e in fs.events if e[0] == "end_check" and e[1]["index"] == 0]
+            assert ends[0]["what"] == "end_key" and ends[0]["why"] == ["end:place"] and ends[0]["place"] is False, ends[0]   # 검사의 답 그대로
+            assert ends[1]["what"] == "end_frame" and "place" not in ends[1], ends[1]              # 클립 끝에는 장소를 묻지 않는다
+            assert t["work"]["scenes"][0]["place_base"] is False and t["work"]["scenes"][0].get("end_att")
+            base = [e[1] for e in fs.events if e[0] == "place_base"]
+            assert base == [{"index": 0, "file": base[0]["file"], "place": False, "note": "a plain white studio backdrop"}], base
+        finally:
+            settings.results_dir, settings.studio_chain = old
+    # 끝 그림을 버릴 때: 장소·인물 까닭이 섞여도 결과에 알리지 않는다 (클립 끝 프레임이 통과했으면 안내가 없어야 한다)
+    old = (settings.results_dir, settings.studio_chain)
+    turned = dict(GOOD_END, traits=[{"present": True, "note": "forest"}, {"present": False, "note": "the girl has turned away"}])
+    bare = dict(GOOD_END, traits=[{"present": False, "note": "plain white background"}])
+    forest = dict(GOOD_END, traits=[{"present": True, "note": "a misty forest"}])
+    with tempfile.TemporaryDirectory() as root:
+        settings.results_dir, settings.studio_chain = root, True
+        try:
+            fs = FakeStore(); fs.patch()
+            deps = chain_deps(fs, root)
+            deps.inspect_seq = [dict(bare), dict(forest), dict(turned), dict(bare)]
+            d = D.Director(deps, dict(deps.recs))
+            t = long_turn(fs)
+            t["work"] = {"story": copy.deepcopy(LONG_STORY), "approved": True}
+            await d.pump(); await settle(d, 25)
+            assert t["state"] == "done", (t["state"], t.get("error"), fs.events[-3:])
+            drop = [e[1] for e in fs.events if e[0] == "end_keyframe_dropped"]
+            assert drop == [{"index": 0, "why": ["end:missing:A"]}], drop                       # 이벤트에는 까닭을 남기고
+            assert "0:end" not in (t["work"].get("check_left") or {}), t["work"].get("check_left")   # 결과 안내에는 없다
+            res = [m for m in fs.messages if m["kind"] == "result"][0]
+            assert not any("장면 1" in n for n in res["data"].get("notes") or []), res["data"].get("notes")
+        finally:
+            settings.results_dir, settings.studio_chain = old
+
+
+async def t_chain_clip_end_without_place_drops_the_end_keyframe_and_keeps_the_retry():
+    # 12-01: 끝 그림이 검사를 빠져나가 클립 끝이 빈 배경으로 녹으면, 다음 시도는 끝 그림 없이 만들고 그 시도를 쓴다.
+    # 다시 만든 클립이 끝에 인물을 놓쳐도(end:people·end:missing) 빈 배경 클립보다 낫다 (checks._rank, 검토에서 찾은 버그)
+    old = (settings.results_dir, settings.studio_chain)
+    lost = {"ok": True, "issues": [], "traits": [{"present": False, "note": "plain white background"}], "people": 1}
+    with tempfile.TemporaryDirectory() as root:
+        settings.results_dir, settings.studio_chain = root, True
+        try:
+            for second, left in ((None, None), (dict(NO_ONE), ["end:people:0/1", "end:missing:A"])):
+                fs = FakeStore(); fs.patch()
+                deps = chain_deps(fs, root)
+                deps.inspect_seq = [dict(GOOD_END), dict(lost)] + ([second] if second else [])   # 끝 그림 통과 → 클립 끝 배경 사라짐
+                d = D.Director(deps, dict(deps.recs))
+                t = long_turn(fs)
+                t["work"] = {"story": copy.deepcopy(LONG_STORY), "approved": True}
+                await d.pump(); await settle(d, 25)
+                assert t["state"] == "done", (t["state"], t.get("error"), fs.events[-3:])
+                tags = tags_of(deps, t)
+                subs = {tags[k]: c for k, c in enumerate(c for c in deps.calls if c[0] == "submit")}
+                assert recipe_of(subs["L0v1"]) == LTXEND["id"] and recipe_of(subs["L0v2"]) != LTXEND["id"], tags
+                drop = [e[1] for e in fs.events if e[0] == "end_keyframe_dropped"]
+                assert drop == [{"index": 0, "why": ["end:place"], "after": "clip"}], drop
+                # 다시 만든 클립(L0v2)을 쓴다: 남은 문제는 그 클립의 것뿐 (첫 클립을 골랐다면 ["end:place"] 가 남는다)
+                assert (t["work"].get("check_left") or {}).get("0:clip") == left, t["work"].get("check_left")
+                ends = [e[1] for e in fs.events if e[0] == "end_check" and e[1]["index"] == 0 and e[1]["what"] == "end_frame"]
+                assert ends[0]["why"] == ["end:place"] and "place" not in ends[1], ends               # 끝 그림 없는 다시 만들기는 장소를 묻지 않는다
+        finally:
+            settings.results_dir, settings.studio_chain = old
+
+
 async def t_clip_grew_reads_more_people_and_ghosts_only():
     g = D.Director._clip_grew
+    assert not g(["end:place"]) and not g(["end:missing:A"])
+    b = D.Director._end_key_to_blame                                                        # 끝 그림 탓: 늘어남·겹침·끝 화면 배경 사라짐 (12-01)
+    assert b(["end:place"]) and b(["people:3/2"]) and b(["body:ghost_figure"]) and not b(["end:missing:A", "style"]) and not b(None)
+    bad = D.Director._chain_source({"end_rel": "k.png", "edit_rel": "f.png"}, {"last_rel": "l.png"}, ["end:place"])
+    assert bad["end_fail"] is True                                                          # 빈 배경 끝 프레임에서 그대로 잇지 않는다
     assert g(["people:3/2"]) and g(["end:people:5/3"]) and g(["body:ghost_figure,face"])
     assert not g(["people:1/2"]) and not g(["end:people:0/1"]) and not g(["end:missing:A", "body:face", "style"]) and not g([])
     assert not g(None)
@@ -4594,7 +4737,9 @@ async def t_custom_film_checks_the_raw_style_but_not_on_the_mannequin_layout():
             ins = [c[1][3] for c in deps.calls if c[0] == "inspect" and c[1][3]]
             layout = [x for x in ins if x[0].startswith("Exactly 1 faceless mannequin")]
             assert layout and all(x == [checks.layout_trait(1)] for x in layout), layout          # 형상 수 줄만
-            person = [x for x in ins if x[0].startswith("A person who looks like")]
+            ends = [x for x in ins if x[0] == checks.PLACE_TRAIT]                                    # 끝 키프레임·끝 프레임은 장소 줄이 먼저 (12-01)
+            assert ends and all(x[1].startswith("A person who looks like") for x in ends), ends
+            person = [x for x in ins if x[0].startswith("A person who looks like")] + ends
             assert len(person) >= 4 and all(x[-1] == trait for x in person), person                 # 인물 입히기·끝 키프레임·끝 프레임
             assert not any(checks.style_negative("semi") in x for x in ins)                           # 예전 반실사 문장은 없다
         finally:
