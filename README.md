@@ -11,9 +11,8 @@
 
 자세한 내용: [docs/usage-guide.md](docs/usage-guide.md)
 
-| 위치 | 준비 |
-| 사내 | 관리자가 만든 ComfyUI 계정 |
-| 외부 (VPN) | Tailscale 설치·초대 로그인(`Connected`) + ComfyUI 계정 |
+사내 : 관리자가 만든 ComfyUI 계정 및 서버주소 <br>
+외부 (VPN) : Tailscale 설치·초대 로그인(`Connected`) + ComfyUI 계정 및 서버주소 <br>
 
 - 사내와 외부 모두 같은 GPU 대기열을 쓰고, 한 번에 한 작업씩 순서대로 처리됩니다.
 - 외부에서는 결과 폴더(`\\...\results`)와 채팅 화면(8090)이 막혀 있습니다. 결과는 ComfyUI 화면에서 저장합니다.
