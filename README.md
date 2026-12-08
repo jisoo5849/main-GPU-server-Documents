@@ -11,7 +11,7 @@
 
 자세한 내용: [docs/usage-guide.md](docs/usage-guide.md)
 
-| 위치 | 접속 주소 | 준비 |
+| 위치 | 준비 |
 | 사내 | 관리자가 만든 ComfyUI 계정 |
 | 외부 (VPN) | Tailscale 설치·초대 로그인(`Connected`) + ComfyUI 계정 |
 
